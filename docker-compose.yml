@@ -74,6 +74,10 @@ services:
       COOKIE_SECURE: "false"
       TRUST_PROXY: "false"
       SERVE_STATIC_DIR: /app/apps/web/dist
+      # The entrypoint applies migrations and the idempotent catalog seed before starting.
+      SEED_ON_START: "true"
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-admin_dev_password}
     ports:
       - "8080:8080"
     depends_on:

@@ -1,0 +1,7 @@
+@import 'tailwindcss';
+
+/* The app's PasswordInput has its own show/hide toggle; hide Edge's native one so there aren't two. */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}

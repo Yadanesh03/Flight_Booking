@@ -59,12 +59,13 @@ export function createApp(): Express {
       customSuccessMessage: () => 'request completed',
       customErrorMessage: () => 'request errored',
       customAttributeKeys: { responseTime: 'durationMs' },
+      // The route pattern is only known once Express has matched the request, so it is added when the
+      // request finishes; the `req` serializer runs when the request starts (route still unmatched).
+      customSuccessObject: (req, _res, value: Record<string, unknown>) => ({ ...value, route: routePattern(req as Request) }),
+      customErrorObject: (req, _res, _error, value: Record<string, unknown>) => ({ ...value, route: routePattern(req as Request) }),
       // One log line per request: method, route pattern, status, duration. No headers, no bodies.
       serializers: {
-        req: (req: { method?: string; raw?: Request }) => ({
-          method: req.method,
-          route: routePattern(req.raw)
-        }),
+        req: (req: { method?: string }) => ({ method: req.method }),
         res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode })
       },
       autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/ready' }

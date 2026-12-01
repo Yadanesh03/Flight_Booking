@@ -79,7 +79,7 @@ export default defineConfig(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['eslint.config.js', 'vitest.config.ts', 'apps/web/vite.config.ts']
+          allowDefaultProject: ['eslint.config.js', 'vitest.config.ts']
         },
         tsconfigRootDir: import.meta.dirname
       }
