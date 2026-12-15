@@ -14,6 +14,9 @@ const SUBJECT_STRATEGY: Record<RateLimitRuleName, 'ip' | 'user' | 'userOrIp'> = 
   global: 'ip',
   auth_login: 'ip',
   auth_register: 'ip',
+  auth_verify: 'ip',
+  auth_oauth: 'ip',
+  account: 'user',
   read: 'userOrIp',
   holds: 'user',
   bookings: 'user',
@@ -29,7 +32,7 @@ function subjectOf(rule: RateLimitRuleName, req: Parameters<RequestHandler>[0]):
     case 'userOrIp':
       return req.user !== undefined ? `user:${req.user.id}` : ip;
     case 'user':
-      // `holds`, `bookings` and `admin` sit only behind requireAuth('session'|'admin'), so req.user is
+      // `holds`, `bookings`, `admin` and `account` sit only behind requireAuth('session'|'admin'), so req.user is
       // always set by the time this runs; requireUser would throw 401 first if it were somehow missing.
       if (req.user === undefined) throw new AppError('UNAUTHENTICATED');
       return `user:${req.user.id}`;

@@ -36,6 +36,14 @@ const testEnv = {
   REDIS_COORD_URL: testRedisUrl(process.env['REDIS_COORD_URL'] ?? 'redis://localhost:6380'),
   ALLOWED_ORIGIN: 'http://localhost:5173',
   COOKIE_SECURE: 'false',
+  // Tests never send real email or talk to real OAuth providers (OAuth tests configure fake clients).
+  SMTP_URL: '',
+  SIGNUP_EMAIL_VERIFICATION: 'false',
+  JWT_SECRET: 'test-only-jwt-secret-0123456789abcdef0123456789',
+  GOOGLE_CLIENT_ID: 'test-google-client',
+  GOOGLE_CLIENT_SECRET: 'test-google-secret',
+  GITHUB_CLIENT_ID: '',
+  GITHUB_CLIENT_SECRET: '',
   // Tests run "behind a proxy": every test client sends its own X-Forwarded-For address, so per-IP rate
   // limits apply to each simulated client instead of to 127.0.0.1 as a whole.
   TRUST_PROXY: 'true',

@@ -10,8 +10,11 @@ import type {
   FlightStatus,
   FlightSummaryDto,
   HoldsResponse,
+  MeDto,
   SearchSort,
   SeatMapDto,
+  SessionDto,
+  SignupPendingDto,
   UserDto
 } from '@flight/shared';
 import { api, ApiError } from './client';
@@ -19,7 +22,10 @@ import { api, ApiError } from './client';
 /** Query keys in one place so invalidation stays consistent. */
 export const keys = {
   me: ['me'] as const,
+  sessions: ['sessions'] as const,
+  oauthProviders: ['oauthProviders'] as const,
   airports: ['airports'] as const,
+  availability: (ids: number[]) => ['availability', ids.join(',')] as const,
   search: (from: string, to: string, date: string, sort: SearchSort) => ['search', from, to, date, sort] as const,
   flight: (flightId: number) => ['flight', flightId] as const,
   seatMap: (flightId: number) => ['seatMap', flightId] as const,
@@ -36,9 +42,9 @@ export const keys = {
 // --- auth -------------------------------------------------------------------
 
 /** `null` when not logged in (401 is the expected answer here, not an error). */
-export async function fetchMe(): Promise<UserDto | null> {
+export async function fetchMe(): Promise<MeDto | null> {
   try {
-    return (await api<{ user: UserDto }>('/api/auth/me')).user;
+    return (await api<{ user: MeDto }>('/api/auth/me')).user;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return null;
     throw error;
@@ -49,8 +55,42 @@ export async function login(body: { email: string; password: string }): Promise<
   return (await api<{ user: UserDto }>('/api/auth/login', { method: 'POST', body })).user;
 }
 
-export async function register(body: { name: string; email: string; password: string }): Promise<UserDto> {
-  return (await api<{ user: UserDto }>('/api/auth/register', { method: 'POST', body })).user;
+/**
+ * Sign-up. Returns `{ user }` when the account was created and signed in, or a pending sign-up
+ * (a code was emailed) when the server has email verification enabled.
+ */
+export function register(body: { name: string; email: string; password: string }): Promise<{ user: UserDto } | SignupPendingDto> {
+  return api<{ user: UserDto } | SignupPendingDto>('/api/auth/register', { method: 'POST', body });
+}
+
+/** Step 2 of sign-up: creates the account and signs in. */
+export async function verifySignup(body: { email: string; code: string }): Promise<UserDto> {
+  return (await api<{ user: UserDto }>('/api/auth/register/verify', { method: 'POST', body })).user;
+}
+
+export function resendSignupCode(email: string): Promise<SignupPendingDto> {
+  return api<SignupPendingDto>('/api/auth/register/resend', { method: 'POST', body: { email } });
+}
+
+export async function fetchOAuthProviders(): Promise<Array<'google' | 'github'>> {
+  return (await api<{ providers: Array<'google' | 'github'> }>('/api/auth/oauth/providers')).providers;
+}
+
+/** Full-page navigation target that starts an OAuth sign-in (the API redirects to the provider). */
+export function oauthStartUrl(provider: 'google' | 'github', next: string): string {
+  return `/api/auth/oauth/${provider}/start?${new URLSearchParams({ next }).toString()}`;
+}
+
+export async function fetchSessions(): Promise<SessionDto[]> {
+  return (await api<{ sessions: SessionDto[] }>('/api/auth/sessions')).sessions;
+}
+
+export async function revokeSession(id: string): Promise<void> {
+  await api<undefined>(`/api/auth/sessions/${id}`, { method: 'DELETE' });
+}
+
+export async function revokeOtherSessions(): Promise<number> {
+  return (await api<{ revoked: number }>('/api/auth/sessions/revoke-others', { method: 'POST' })).revoked;
 }
 
 export async function logout(): Promise<void> {
@@ -71,6 +111,13 @@ export async function searchFlights(params: {
 }): Promise<FlightSummaryDto[]> {
   const query = new URLSearchParams(params);
   return (await api<{ flights: FlightSummaryDto[] }>(`/api/flights?${query.toString()}`)).flights;
+}
+
+/** Unbooked seats per flight (for "N seats left"). */
+export async function fetchAvailability(flightIds: number[]): Promise<Record<string, number>> {
+  if (flightIds.length === 0) return {};
+  const query = new URLSearchParams({ flightIds: flightIds.join(',') });
+  return (await api<{ availability: Record<string, number> }>(`/api/availability?${query.toString()}`)).availability;
 }
 
 export async function fetchFlight(flightId: number): Promise<FlightDetailDto> {

@@ -24,9 +24,19 @@ function sidFrom(setCookie: string[] | string | undefined): string {
 
 const sessionKey = (sid: string): string => `auth:sess:${createHash('sha256').update(sid).digest('hex')}`;
 
+/**
+ * Two-step sign-up: POST /register emails a code (202; in test/dev without SMTP the code is also in
+ * `devCode`), then POST /register/verify creates the account and signs in (201 + cookies).
+ */
+async function signUp(c: ReturnType<typeof client>, body: Record<string, unknown>) {
+  const started = await c.post('/api/auth/register').send(body);
+  if (started.status !== 202) return started;
+  return c.post('/api/auth/register/verify').send({ email: started.body.email, code: started.body.devCode });
+}
+
 describe('POST /api/auth/register', () => {
   it('creates the user, sets a hardened session cookie, and never returns the password hash', async () => {
-    const res = await client(app).post('/api/auth/register').send(valid);
+    const res = await signUp(client(app), valid);
     expect(res.status).toBe(201);
     expect(res.body.user).toMatchObject({ name: 'Asha Rao', email: 'asha@example.com', role: 'USER' });
     expect(res.body.user.id).toBeTypeOf('number');
@@ -41,7 +51,7 @@ describe('POST /api/auth/register', () => {
   });
 
   it('lowercases and trims the email; duplicates (any case) return 409 EMAIL_TAKEN', async () => {
-    const first = await client(app).post('/api/auth/register').send({ ...valid, email: '  ASHA@Example.COM ' });
+    const first = await signUp(client(app), { ...valid, email: '  ASHA@Example.COM ' });
     expect(first.status).toBe(201);
     expect(first.body.user.email).toBe('asha@example.com');
 
@@ -75,7 +85,7 @@ describe('POST /api/auth/register', () => {
   });
 
   it('stores a bcrypt cost-12 hash and a hashed, TTL-bound session in redis-coord', async () => {
-    const res = await client(app).post('/api/auth/register').send(valid);
+    const res = await signUp(client(app), valid);
     const sid = sidFrom(res.headers['set-cookie']);
 
     // Session is keyed by sha256(sid), never by the raw cookie value.
@@ -101,7 +111,7 @@ describe('POST /api/auth/register', () => {
 
 describe('POST /api/auth/login', () => {
   beforeEach(async () => {
-    await client(app).post('/api/auth/register').send(valid);
+    await signUp(client(app), valid);
   });
 
   it('logs in, and /me then returns the user', async () => {
@@ -157,7 +167,7 @@ describe('POST /api/auth/login', () => {
 describe('logout and me', () => {
   it('logout returns 204, clears the cookie and destroys the server-side session', async () => {
     const c = client(app);
-    const reg = await c.post('/api/auth/register').send(valid);
+    const reg = await signUp(c, valid);
     const sid = sidFrom(reg.headers['set-cookie']);
 
     const out = await c.post('/api/auth/logout');
@@ -181,7 +191,7 @@ describe('logout and me', () => {
 
   it('deletes the session and returns 401 when the user no longer exists', async () => {
     const c = client(app);
-    const reg = await c.post('/api/auth/register').send(valid);
+    const reg = await signUp(c, valid);
     const sid = sidFrom(reg.headers['set-cookie']);
     const { db } = await import('../../apps/api/src/platform/db.js');
     const { sql } = await import('drizzle-orm');
@@ -194,10 +204,15 @@ describe('logout and me', () => {
 });
 
 describe('session lifetime', () => {
-  async function registerAndGetSid(): Promise<{ sid: string; c: ReturnType<typeof client> }> {
-    const c = client(app);
-    const reg = await c.post('/api/auth/register').send(valid);
-    return { sid: sidFrom(reg.headers['set-cookie']), c };
+  /**
+   * These tests are about the session store, so requests carry only the `sid` cookie: with no
+   * access token, every request resolves (and may touch) the session. A fresh agent per request
+   * keeps the re-issued access token out of any cookie jar.
+   */
+  async function registerAndGetSid(): Promise<{ sid: string; c: { get: (path: string) => ReturnType<ReturnType<typeof client>['get']> } }> {
+    const reg = await signUp(client(app), valid);
+    const sid = sidFrom(reg.headers['set-cookie']);
+    return { sid, c: { get: (path: string) => client(app, ORIGIN, sid).get(path) } };
   }
 
   it('does not touch a fresh session, and refreshes lastSeenAt + TTL once it is older than 15 minutes', async () => {

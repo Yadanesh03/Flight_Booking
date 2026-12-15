@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -44,7 +45,22 @@ const envSchema = z.object({
   HOLD_TTL_SECONDS: optionalPositiveInt,
   PENDING_BOOKING_STALE_SECONDS: optionalPositiveInt,
   SEED_ADMIN_EMAIL: optionalString,
-  SEED_ADMIN_PASSWORD: optionalString
+  SEED_ADMIN_PASSWORD: optionalString,
+  /** true: sign-up emails a 6-digit code and the account exists only once it is verified. Default off. */
+  SIGNUP_EMAIL_VERIFICATION: boolFromEnv.default(false),
+  /** HS256 key for access-token JWTs. Required in production; dev/test generate a random one per process. */
+  JWT_SECRET: optionalString.refine((value) => value === undefined || value.length >= 32, {
+    message: 'must be at least 32 characters'
+  }),
+  /** e.g. smtp://user:pass@smtp.example.com:587 or smtps://...:465. Unset => codes are written to the log. */
+  SMTP_URL: optionalString,
+  EMAIL_FROM: optionalString,
+  /** Public origin the browser reaches the app on; OAuth redirect URIs are built from it. Defaults to ALLOWED_ORIGIN. */
+  PUBLIC_BASE_URL: optionalString,
+  GOOGLE_CLIENT_ID: optionalString,
+  GOOGLE_CLIENT_SECRET: optionalString,
+  GITHUB_CLIENT_ID: optionalString,
+  GITHUB_CLIENT_SECRET: optionalString
 });
 
 export interface AppConfig {
@@ -67,6 +83,23 @@ export interface AppConfig {
   pendingBookingStaleSeconds: number;
   seedAdminEmail: string | undefined;
   seedAdminPassword: string | undefined;
+  /** Sign-up requires an emailed one-time code (SIGNUP_EMAIL_VERIFICATION). */
+  signupEmailVerification: boolean;
+  jwtSecret: string;
+  /** True when JWT_SECRET was not set and a random per-process key is in use (dev/test only). */
+  jwtSecretEphemeral: boolean;
+  smtpUrl: string | undefined;
+  emailFrom: string;
+  /** Origin the browser uses (no trailing slash). */
+  publicBaseUrl: string;
+  oauth: {
+    google: { clientId: string; clientSecret: string } | undefined;
+    github: { clientId: string; clientSecret: string } | undefined;
+  };
+}
+
+function oauthClient(id: string | undefined, secret: string | undefined): { clientId: string; clientSecret: string } | undefined {
+  return id !== undefined && secret !== undefined ? { clientId: id, clientSecret: secret } : undefined;
 }
 
 /**
@@ -81,6 +114,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   }
   const e = parsed.data;
   const isTest = e.NODE_ENV === 'test';
+  if (e.NODE_ENV === 'production' && e.JWT_SECRET === undefined) {
+    throw new Error('Invalid environment configuration:\n  - JWT_SECRET: required in production (at least 32 characters)');
+  }
   // DECISION: allowedOrigin is normalised to `URL.origin` so a trailing slash or path in the env value
   // cannot make the Origin comparison in the CSRF check silently never match.
   const allowedOrigin = new URL(e.ALLOWED_ORIGIN).origin;
@@ -102,7 +138,19 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       ? (e.PENDING_BOOKING_STALE_SECONDS ?? PENDING_BOOKING_STALE_SECONDS)
       : PENDING_BOOKING_STALE_SECONDS,
     seedAdminEmail: e.SEED_ADMIN_EMAIL,
-    seedAdminPassword: e.SEED_ADMIN_PASSWORD
+    seedAdminPassword: e.SEED_ADMIN_PASSWORD,
+    signupEmailVerification: e.SIGNUP_EMAIL_VERIFICATION,
+    // DECISION: without JWT_SECRET (dev/test) a random key is generated per process. A restart then
+    // invalidates every access token, which is harmless: the `sid` session silently mints a new one.
+    jwtSecret: e.JWT_SECRET ?? randomBytes(32).toString('base64url'),
+    jwtSecretEphemeral: e.JWT_SECRET === undefined,
+    smtpUrl: e.SMTP_URL,
+    emailFrom: e.EMAIL_FROM ?? 'AeroNest <no-reply@aeronest.local>',
+    publicBaseUrl: new URL(e.PUBLIC_BASE_URL ?? e.ALLOWED_ORIGIN).origin,
+    oauth: {
+      google: oauthClient(e.GOOGLE_CLIENT_ID, e.GOOGLE_CLIENT_SECRET),
+      github: oauthClient(e.GITHUB_CLIENT_ID, e.GITHUB_CLIENT_SECRET)
+    }
   };
 }
 

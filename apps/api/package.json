@@ -10,6 +10,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/db/migrate.ts",
+    "db:reset": "tsx src/db/reset.ts",
     "migrate:generate": "drizzle-kit generate && node scripts/patch-migration-sql.mjs",
     "seed": "tsx src/seed/seed.ts"
   },
@@ -21,6 +22,7 @@
     "helmet": "^8.3.0",
     "ioredis": "^5.11.1",
     "mysql2": "^3.24.4",
+    "nodemailer": "^7.0.13",
     "pino": "^9.14.0",
     "pino-http": "^10.5.0",
     "zod": "^4.6.5"
@@ -28,6 +30,7 @@
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
     "@types/express": "^5.0.6",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
     "autocannon": "^8.0.0",
     "drizzle-kit": "^0.31.11",

@@ -29,6 +29,13 @@
       "when": 1790615567971,
       "tag": "0003_cross_module_fks",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796086322972,
+      "tag": "0004_auth_oauth",
+      "breakpoints": true
     }
   ]
 }

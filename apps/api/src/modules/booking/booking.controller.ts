@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import {
+  availabilityQuerySchema,
   bookingListQuerySchema,
   bookingRefSchema,
   bookingRequestSchema,
@@ -9,10 +10,22 @@ import {
 import { config } from '../../platform/config.js';
 import { AppError } from '../../platform/errors.js';
 import { requireUser } from '../../platform/requestContext.js';
+import { db } from '../../platform/db.js';
 import { parseId } from '../../platform/validation.js';
+import { flightSeatsRepository } from './flightSeats.repository.js';
 import { bookingService } from './booking.service.js';
 import { holdService } from './hold.service.js';
 import { seatMapService } from './seatMap.service.js';
+
+/**
+ * GET /api/availability?flightIds=1,2,3: unbooked seats per flight, for "N seats left" on search
+ * results. Reads the DB (flight_seats is the source of truth; holds are not subtracted).
+ */
+const availability: RequestHandler = async (req, res) => {
+  const { flightIds } = availabilityQuerySchema.parse(req.query);
+  const counts = await flightSeatsRepository.availableCounts(db, flightIds);
+  res.json({ availability: Object.fromEntries(flightIds.map((id) => [String(id), counts.get(id) ?? 0])) });
+};
 
 const getSeatMap: RequestHandler = async (req, res) => {
   const flightId = parseId(req.params['flightId'], 'flightId');
@@ -68,4 +81,14 @@ const adminInventory: RequestHandler = async (req, res) => {
   res.json(await seatMapService.getInventory(parseId(req.params['flightId'], 'flightId')));
 };
 
-export const bookingController = { getSeatMap, putHolds, deleteHolds, listHolds, createBooking, listBookings, getBooking, adminInventory };
+export const bookingController = {
+  availability,
+  getSeatMap,
+  putHolds,
+  deleteHolds,
+  listHolds,
+  createBooking,
+  listBookings,
+  getBooking,
+  adminInventory
+};

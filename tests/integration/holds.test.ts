@@ -527,8 +527,10 @@ describe('spec test 18: redis-coord down', () => {
       expect((await http.get('/api/holds')).status).toBe(503);
     });
 
-    // Bookings are refused, never performed without coordination.
-    expect(await scalar(sql`SELECT COUNT(*) FROM bookings`)).toBe(0);
+    // Bookings are refused, never performed without coordination. (The user still holds a valid JWT
+    // access token, so the request is authenticated and the attempt is recorded as FAILED
+    // SERVICE_DEGRADED, exactly like losing redis-coord mid-booking; nothing is confirmed.)
+    expect(await scalar(sql`SELECT COUNT(*) FROM bookings WHERE status <> 'FAILED'`)).toBe(0);
     expect(await scalar(sql`SELECT COUNT(*) FROM flight_seats WHERE status = 'BOOKED'`)).toBe(0);
     // After recovery everything works again, including the session and the pre-outage hold.
     expect((await myHolds(http)).map((h) => h.seatNumber)).toEqual(['2A']);

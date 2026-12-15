@@ -12,7 +12,7 @@ import { originCheck } from './platform/middleware/originCheck.js';
 import { rateLimit } from './platform/middleware/rateLimit.js';
 import { requestId } from './platform/middleware/requestId.js';
 import { sessionMiddleware } from './platform/middleware/session.js';
-import { authRouter, sessionService } from './modules/auth/index.js';
+import { authRouter, sessionAuth } from './modules/auth/index.js';
 import { bookingRouter } from './modules/booking/index.js';
 import { flightsAdminRouter, flightsRouter } from './modules/flights/index.js';
 import { testRouter } from './platform/testSupport.js';
@@ -81,8 +81,8 @@ export function createApp(): Express {
   // 3. Origin check (CSRF defence). 4. Global rate limit, by IP (session resolution has not run yet).
   app.use('/api', originCheck);
   app.use('/api', rateLimit('global'));
-  // 5. Session resolution.
-  app.use('/api', sessionMiddleware((sid) => sessionService.resolve(sid)));
+  // 5. Session resolution: JWT access token, else the session cookie (which re-issues the token).
+  app.use('/api', sessionMiddleware(sessionAuth));
 
   // 6-8. Route auth, route rate limit and the module routers.
   mountApi(app);

@@ -44,6 +44,17 @@ export async function loginAs(
   return { http, user: { id: Number(id), name, email: options.email, role } };
 }
 
+/**
+ * The real two-step sign-up over HTTP: POST /register (a code is emailed; without SMTP the test
+ * build also returns it as `devCode`), then POST /register/verify. Returns the verify response.
+ */
+export async function signUp(http: TestClient, body: { name: string; email: string; password: string }) {
+  const started = await http.post('/api/auth/register').send(body);
+  if (started.status === 201) return started; // email verification is off: already signed up
+  if (started.status !== 202) throw new Error(`register failed: ${started.status} ${JSON.stringify(started.body)}`);
+  return http.post('/api/auth/register/verify').send({ email: started.body.email, code: started.body.devCode });
+}
+
 export const loginAdmin = (app: Express, email = 'admin@example.com') => loginAs(app, { email, role: 'ADMIN' });
 
 export interface AircraftOptions {

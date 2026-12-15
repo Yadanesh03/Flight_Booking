@@ -96,3 +96,27 @@ export function isoToZonedLocal(iso: string, timeZone: string): string {
 export function safeNext(next: string | null): string {
   return next !== null && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 }
+
+/** Local hour (0-23.99) of an instant in a timezone, for time-of-day filters. */
+export function hourIn(iso: string, timeZone: string = DEFAULT_TZ): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(iso));
+  const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return get('hour') + get('minute') / 60;
+}
+
+/** `HH:mm` only (no zone), for compact displays. */
+export function formatClock(iso: string, timeZone: string = DEFAULT_TZ): string {
+  return new Intl.DateTimeFormat('en-IN', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+}
+
+/** Whole rupees, e.g. "₹4,523" (display only). */
+export function formatMoneyShort(amount: string | number, currency = 'INR'): string {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 0 }).format(Number(amount));
+}
+
+/** Adds days to a YYYY-MM-DD date (calendar arithmetic in UTC, no timezone involved). */
+export function addDaysIso(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}

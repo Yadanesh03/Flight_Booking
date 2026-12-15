@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LOGIN_LOCK_SECONDS, RATE_LIMITS } from '@flight/shared';
 import { coordRedis } from '../../apps/api/src/platform/redis.js';
 import { client, resetState, startTestApp, stopTestApp, withRedisDown, type TestClient } from './helpers/testApp.js';
-import { holdSeats, loginAdmin, loginAs, newUser, publishedFlight, seedAirports } from './helpers/fixtures.js';
+import { holdSeats, loginAdmin, loginAs, newUser, publishedFlight, seedAirports, signUp } from './helpers/fixtures.js';
 
 let app: Express;
 let admin: TestClient;
@@ -138,7 +138,7 @@ describe('login lockout (Section 11.2, spec test 15)', () => {
   const email = 'lockout-target@example.com';
 
   beforeEach(async () => {
-    await client(app).post('/api/auth/register').send({ name: 'Target', email, password: 'the-real-password' });
+    await signUp(client(app), { name: 'Target', email, password: 'the-real-password' });
   });
 
   it('locks the account after 10 failures within 15 minutes, even against the correct password', async () => {
@@ -156,7 +156,7 @@ describe('login lockout (Section 11.2, spec test 15)', () => {
     expect(Number(locked.headers['retry-after'])).toBeLessThanOrEqual(LOGIN_LOCK_SECONDS);
 
     // A DIFFERENT account is unaffected.
-    await client(app).post('/api/auth/register').send({ name: 'Other', email: 'other@example.com', password: 'whatever123' });
+    await signUp(client(app), { name: 'Other', email: 'other@example.com', password: 'whatever123' });
     const other = await client(app).post('/api/auth/login').send({ email: 'other@example.com', password: 'wrong' });
     expect(other.status).toBe(401);
     expect(other.body.error.code).toBe('INVALID_CREDENTIALS');

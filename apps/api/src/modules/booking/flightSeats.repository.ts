@@ -72,5 +72,16 @@ export const flightSeatsRepository = {
       .from(flightSeats)
       .where(eq(flightSeats.flightId, flightId));
     return { total: Number(rows[0]?.total ?? 0), booked: Number(rows[0]?.booked ?? 0) };
+  },
+
+  /** Seats not yet BOOKED per flight (uses idx_flight_status). Flights without inventory are absent. */
+  async availableCounts(executor: Executor, flightIds: number[]): Promise<Map<number, number>> {
+    if (flightIds.length === 0) return new Map();
+    const rows = await executor
+      .select({ flightId: flightSeats.flightId, available: sql<number>`COUNT(*)` })
+      .from(flightSeats)
+      .where(and(inArray(flightSeats.flightId, flightIds), eq(flightSeats.status, 'AVAILABLE')))
+      .groupBy(flightSeats.flightId);
+    return new Map(rows.map((r) => [Number(r.flightId), Number(r.available)]));
   }
 };

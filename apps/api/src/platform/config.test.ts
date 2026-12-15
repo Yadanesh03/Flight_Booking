@@ -31,10 +31,29 @@ describe('loadConfig', () => {
     expect(test.pendingBookingStaleSeconds).toBe(2);
     expect(test.isTest).toBe(true);
     for (const nodeEnv of ['development', 'production'] as const) {
-      const cfg = loadConfig({ ...base, ...overrides, NODE_ENV: nodeEnv });
+      const cfg = loadConfig({ ...base, ...overrides, NODE_ENV: nodeEnv, JWT_SECRET: 'x'.repeat(32) });
       expect(cfg.holdTtlSeconds, nodeEnv).toBe(HOLD_TTL_SECONDS);
       expect(cfg.pendingBookingStaleSeconds, nodeEnv).toBe(PENDING_BOOKING_STALE_SECONDS);
     }
+  });
+
+  it('requires a JWT_SECRET of at least 32 characters in production; dev generates one', () => {
+    expect(() => loadConfig({ ...base, NODE_ENV: 'production' })).toThrow(/JWT_SECRET/);
+    expect(() => loadConfig({ ...base, NODE_ENV: 'production', JWT_SECRET: 'short' })).toThrow(/JWT_SECRET/);
+    const dev = loadConfig({ ...base });
+    expect(dev.jwtSecretEphemeral).toBe(true);
+    expect(dev.jwtSecret.length).toBeGreaterThanOrEqual(32);
+    const prod = loadConfig({ ...base, NODE_ENV: 'production', JWT_SECRET: 's'.repeat(40) });
+    expect(prod.jwtSecret).toBe('s'.repeat(40));
+    expect(prod.jwtSecretEphemeral).toBe(false);
+  });
+
+  it('enables an OAuth provider only when both its client id and secret are set; redirects use PUBLIC_BASE_URL', () => {
+    const cfg = loadConfig({ ...base, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret', GITHUB_CLIENT_ID: 'only-id' });
+    expect(cfg.oauth.google).toEqual({ clientId: 'id', clientSecret: 'secret' });
+    expect(cfg.oauth.github).toBeUndefined();
+    expect(cfg.publicBaseUrl).toBe('http://localhost:5173');
+    expect(loadConfig({ ...base, PUBLIC_BASE_URL: 'https://fly.example.com/' }).publicBaseUrl).toBe('https://fly.example.com');
   });
 
   it('rejects a non-positive test override', () => {

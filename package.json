@@ -21,6 +21,7 @@
     "test:integration": "npm run build:shared && vitest run --project integration",
     "test:load": "npm run build:shared && node --import tsx tests/load/run.ts",
     "migrate": "npm run migrate -w @flight/api",
+    "db:reset": "npm run build:shared && npm run db:reset -w @flight/api --",
     "seed": "npm run build:shared && npm run seed -w @flight/api"
   },
   "devDependencies": {

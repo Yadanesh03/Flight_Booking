@@ -1345,3 +1345,37 @@ These must hold in every scenario; tests exist to prove them.
 11. A flight is SCHEDULED only if its inventory exists (same transaction).
 12. Modules never query another module's tables; they use the public service APIs in Section 3.3.
 13. User identity always comes from the server-side session.
+
+---
+
+## 27. Extensions after v3 (requested additions)
+
+These were added on request after the v3 specification was implemented. They extend, and where
+noted replace, the sections above. Constants live in `packages/shared/src/constants.ts` (6.2a-6.2c).
+
+- **Optional email-verified sign-up** (`SIGNUP_EMAIL_VERIFICATION`, default `false`: 11.1 unchanged). When
+  enabled it replaces 11.1 step 4: `POST /api/auth/register` returns 202 and emails
+  a 6-digit code; the pending sign-up is a redis-coord HASH `auth:signup:<sha256(email)>` (TTL 600 s:
+  name, bcrypt hash, sha256 of the code, attempts, sends). `POST /api/auth/register/verify` (rate
+  rule `auth_verify`) counts every attempt with `HINCRBY` before comparing, discards the sign-up after
+  5 wrong codes (410 `VERIFICATION_EXPIRED`), and creates the user only on success (the single caller
+  whose `DEL` returns 1). `POST /api/auth/register/resend`: 60 s cooldown (429
+  `VERIFICATION_RESEND_TOO_SOON`), at most 5 codes per sign-up.
+- **OAuth 2.0 sign-in.** Google and GitHub, authorization code + PKCE (S256). `state` is single-use
+  (`auth:oauth:<sha256(state)>`, `GETDEL`, 600 s) and must equal the `oauth_state` cookie
+  (`Path=/api/auth/oauth`). Identities live in `oauth_accounts (user_id, provider, provider_user_id,
+  email)`, unique per `(provider, provider_user_id)`. `users.password_hash` is nullable for
+  OAuth-only accounts (password login always fails for them, still after a bcrypt compare).
+- **JWT access tokens (extends 10.1 step 5).** HS256, `at` cookie, 300 s, claims `sub, role, sid
+  (public session id), iss, aud, iat, exp`; exactly one header is accepted. A valid token sets
+  `req.user` without touching redis-coord; otherwise the `sid` session is resolved as before and a new
+  token is issued. Revocation therefore takes effect within 300 s on other devices.
+- **Session management.** Session records gain `method`, `ua`, `ip`; `auth:usersess:<userId>` is a SET
+  of the user's session hashes (pruned on read). Routes: `GET /api/auth/sessions`, `DELETE
+  /api/auth/sessions/:sessionId`, `POST /api/auth/sessions/revoke-others` (rate rule `account`).
+- **Availability.** `GET /api/availability?flightIds=1,2,3` (booking module, `read`): unbooked seats per
+  flight for "N seats left" on search results.
+- **Seed (replaces Section 22 flight rules).** 36 city pairs / 72 routes over all 12 airports, 6
+  fictional airlines (codes in `packages/shared/src/airlines.ts`), trunk routes 6-8 departures per day,
+  others 2-3; fares ₹2,499-₹14,999 by block time, airline tier, time of day, day and lead time. Demo
+  bookings cover the next 2 days, spread over 5 demo users + 15 `travellerNN@example.com` accounts.

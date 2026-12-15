@@ -66,6 +66,48 @@ export const LOGIN_FAILURE_WINDOW_SECONDS = 900;
 export const LOGIN_LOCK_SECONDS = 900;
 
 // ---------------------------------------------------------------------------
+// 6.2a Email verification (sign-up OTP)
+// ---------------------------------------------------------------------------
+
+/** Digits in a sign-up verification code. */
+export const SIGNUP_OTP_LENGTH = 6;
+/** A pending sign-up (and its current code) lives this long without being verified. */
+export const SIGNUP_OTP_TTL_SECONDS = 600;
+/** Wrong codes allowed per pending sign-up before it is discarded (6 digits => 5 guesses in 10^6). */
+export const SIGNUP_OTP_MAX_ATTEMPTS = 5;
+/** Minimum gap between two codes sent for the same pending sign-up. */
+export const SIGNUP_OTP_RESEND_COOLDOWN_SECONDS = 60;
+/** Codes sent per pending sign-up (initial + resends). */
+export const SIGNUP_OTP_MAX_SENDS = 5;
+
+// ---------------------------------------------------------------------------
+// 6.2b JWT access tokens
+// ---------------------------------------------------------------------------
+
+/**
+ * Short-lived, stateless access token (HS256 JWT in an HttpOnly cookie). Requests carrying a valid
+ * one skip the session-store lookup; when it expires the `sid` session (the refresh credential)
+ * mints a new one. This is also the worst-case delay before a revoked session stops working.
+ */
+export const ACCESS_TOKEN_TTL_SECONDS = 300;
+export const ACCESS_TOKEN_COOKIE_NAME = 'at';
+export const JWT_ISSUER = 'flight-booking';
+export const JWT_AUDIENCE = 'flight-booking-web';
+
+// ---------------------------------------------------------------------------
+// 6.2c OAuth 2.0 (authorization code + PKCE)
+// ---------------------------------------------------------------------------
+
+export const OAUTH_PROVIDERS = ['google', 'github'] as const;
+export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
+/** Lifetime of the `state` / PKCE verifier between the redirect out and the callback. */
+export const OAUTH_STATE_TTL_SECONDS = 600;
+/** Timeout for each call to a provider's token / userinfo endpoint. */
+export const OAUTH_HTTP_TIMEOUT_MS = 8000;
+/** Most active sessions listed per user on the account page. */
+export const SESSIONS_LIST_MAX = 50;
+
+// ---------------------------------------------------------------------------
 // 6.3 Caching
 // ---------------------------------------------------------------------------
 
@@ -109,8 +151,14 @@ export const RATE_LIMITS = {
   global: { limit: 300, windowMs: MINUTE_MS },
   /** IP, POST /api/auth/login */
   auth_login: { limit: 10, windowMs: MINUTE_MS },
-  /** IP, POST /api/auth/register */
+  /** IP, POST /api/auth/register (each one sends a verification email) */
   auth_register: { limit: 5, windowMs: HOUR_MS },
+  /** IP, POST /api/auth/register/verify and /register/resend */
+  auth_verify: { limit: 20, windowMs: MINUTE_MS },
+  /** IP, GET /api/auth/oauth/:provider/start and /callback */
+  auth_oauth: { limit: 30, windowMs: MINUTE_MS },
+  /** user ID; DELETE /api/auth/sessions/* */
+  account: { limit: 30, windowMs: MINUTE_MS },
   /** user ID, else IP; all GET routes */
   read: { limit: 120, windowMs: MINUTE_MS },
   /** user ID; PUT / DELETE /api/flights/:id/holds */

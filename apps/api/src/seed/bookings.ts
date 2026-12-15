@@ -5,14 +5,20 @@ import { bookingService, holdService, seatMapService } from '../modules/booking/
 import { flightsAdminService } from '../modules/flights/index.js';
 import { AppError } from '../platform/errors.js';
 import { moduleLogger } from '../platform/logger.js';
-import { DEMO_USERS } from './data.js';
+import { DEMO_TRAVELLERS, DEMO_USERS } from './data.js';
 import { createRandom, hashString, randomInt, type Random } from './prng.js';
 
 const log = moduleLogger('seed');
 
-/** ~5 % of the seats on flights departing within the next 3 days end up booked by demo users. */
+/** Target: ~5 % of the seats on flights departing within the next 2 days booked by demo accounts. */
 const BOOKED_SHARE = 0.05;
-const DEMO_DAYS = 3;
+const DEMO_DAYS = 2;
+/**
+ * Independent workers, each with its own disjoint group of accounts (so two workers never hold for
+ * the same user at once and trip MAX_FLIGHTS_WITH_ACTIVE_HOLDS). Each booking pays a simulated
+ * 300-800 ms, so this is what keeps the step to well under a minute.
+ */
+const WORKERS = 5;
 const MAX_SEATS_PER_BOOKING = 4;
 const NAMES = ['Aarav Mehta', 'Diya Nair', 'Kabir Shah', 'Isha Verma', 'Rohan Iyer', 'Meera Das', 'Vikram Rao', 'Anaya Kapoor', 'Arjun Patel', 'Sara Khan'];
 
@@ -78,10 +84,9 @@ async function bookAsUser(user: UserDto, flight: AdminFlightDto, seats: SeatDto[
  * services (holds, idempotent claim, simulated payment, confirm transaction), so seat maps look
  * realistic and the seed exercises the same code path as production traffic.
  *
- * Flights are processed one at a time (this is a one-off local script, not a load test) and each
- * booking rotates to the next demo user, so the hourly per-user hold quota (Section 6.1) is spread
- * across all of them instead of exhausted by one. If every user is unable to hold a given batch (most
- * often because they have all hit that quota) the flight is left short of its target rather than
+ * Flights are split across a few workers, each booking with its own group of demo accounts and
+ * rotating through them so the hourly per-user hold quota (Section 6.1) is spread out. When a group
+ * cannot take a batch (most often: quota used up) the flight is left short of its target rather than
  * retried without bound. Idempotent: already-booked seats count toward the target, and a flight that
  * already has its share is skipped; the idempotency keys are deterministic.
  */
@@ -91,7 +96,7 @@ export async function seedDemoBookings(options: DemoBookingOptions = {}): Promis
   const earliest = now.getTime() + 90 * 60_000;
 
   const users: UserDto[] = [];
-  for (const demo of DEMO_USERS) {
+  for (const demo of [...DEMO_USERS, ...DEMO_TRAVELLERS]) {
     const user = await authService.findUserByEmail(demo.email);
     if (user !== undefined) users.push(user);
   }
@@ -114,11 +119,10 @@ export async function seedDemoBookings(options: DemoBookingOptions = {}): Promis
   flights.sort((a, b) => a.flightId - b.flightId);
   result.flightsConsidered = flights.length;
 
-  let nextUser = 0;
-  for (const flight of flights) {
+  const bookFlight = async (flight: AdminFlightDto, group: UserDto[], rotation: { next: number }): Promise<void> => {
     const inventory = await seatMapService.getInventory(flight.flightId);
     let needed = Math.round(inventory.seatCount * BOOKED_SHARE) - inventory.booked;
-    if (needed <= 0) continue;
+    if (needed <= 0) return;
 
     const random = createRandom(hashString(`demo-bookings|${flight.flightId}`));
     const map = await seatMapService.getSeatMap(flight.flightId, undefined);
@@ -130,23 +134,33 @@ export async function seedDemoBookings(options: DemoBookingOptions = {}): Promis
       if (seats.length === 0) break;
       for (const seat of seats) free.splice(free.indexOf(seat), 1);
 
-      // Try each user in turn, starting from a rotating point: this spreads holds (and their hourly
-      // quota) evenly, and a batch is abandoned once nobody can take it rather than retried forever.
+      // Try each account of the group in turn, starting from a rotating point: this spreads holds
+      // (and their hourly quota) evenly, and a batch is abandoned once nobody can take it.
       let booked = false;
-      for (let i = 0; i < users.length && !booked; i += 1) {
-        const user = users[(nextUser + i) % users.length];
+      for (let i = 0; i < group.length && !booked; i += 1) {
+        const user = group[(rotation.next + i) % group.length];
         attempt += 1;
         booked = await bookAsUser(user, flight, seats, deterministicKey(`demo-booking|${flight.flightId}|${attempt}`));
       }
-      nextUser = (nextUser + 1) % users.length;
+      rotation.next = (rotation.next + 1) % group.length;
       if (booked) {
         result.bookingsCreated += 1;
         needed -= seats.length;
       } else {
         result.bookingsSkipped += 1;
+        return; // this group is out of quota for now; leave the flight short
       }
     }
-  }
+  };
+
+  const workerCount = Math.min(WORKERS, users.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async (_, w) => {
+      const group = users.filter((_, i) => i % workerCount === w);
+      const rotation = { next: 0 };
+      for (let i = w; i < flights.length; i += workerCount) await bookFlight(flights[i], group, rotation);
+    })
+  );
   log.info({ event: 'SEED_BOOKINGS', ...result }, 'demo bookings seeded');
   return result;
 }

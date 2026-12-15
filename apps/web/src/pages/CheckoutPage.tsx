@@ -1,5 +1,7 @@
 import {
+  airlineOf,
   ERROR_MESSAGES,
+  HOLD_TTL_SECONDS,
   PAYMENT_METHODS,
   passengerSchema,
   type BookingDto,
@@ -11,8 +13,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { isApiError } from '../api/client';
 import { fetchFlight, fetchHolds, fetchSeatMap, keys } from '../api/endpoints';
-import { Alert, Button, Card, ErrorState, Field, Input, Spinner } from '../components/ui';
-import { formatDateTime, formatMoney, sumMoney } from '../lib/format';
+import { ShieldIcon, TimerIcon, UsersIcon } from '../components/icons';
+import { Stepper } from '../components/Stepper';
+import { Alert, AirlineLogo, Button, Card, ErrorState, Field, Input, Spinner } from '../components/ui';
+import { formatClock, formatDate, formatDuration, formatMoney, sumMoney } from '../lib/format';
 import { beginAttempt, loadAttempt, submitAttempt, type PayProgress, type StoredAttempt } from '../lib/payment';
 
 interface PassengerForm {
@@ -21,6 +25,11 @@ interface PassengerForm {
 }
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = { UPI: 'UPI', CARD: 'Card', NETBANKING: 'Net banking' };
+const PAYMENT_HINTS: Record<PaymentMethod, string> = {
+  UPI: 'Pay from any UPI app',
+  CARD: 'Credit or debit card',
+  NETBANKING: 'All major banks'
+};
 
 /** Re-renders every second for the countdown. */
 function useNow(intervalMs = 1000): number {
@@ -189,138 +198,203 @@ export function CheckoutPage() {
 
   const progressLabel =
     progress === 'retrying' ? 'Connection problem — retrying…' : progress === 'processing' ? 'Still processing…' : 'Processing payment…';
+  const holdTotalMs = HOLD_TTL_SECONDS * 1000;
+  const urgency = expired ? 'expired' : remainingMs < 120_000 ? 'low' : 'ok';
 
   return (
-    <form className="grid gap-6 lg:grid-cols-[1fr_340px]" onSubmit={submit} noValidate>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold">Checkout</h1>
-          <p className="text-slate-600">
-            {f.flightNumber} · {f.from} → {f.to} · {formatDateTime(f.departureTime, f.fromAirport.timezone)}
-          </p>
-        </div>
+    <form className="space-y-5" onSubmit={submit} noValidate>
+      <Stepper current={2} />
 
-        <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
-            expired ? 'border-rose-200 bg-rose-50' : remainingMs < 120_000 ? 'border-amber-200 bg-amber-50' : 'border-sky-200 bg-sky-50'
-          }`}
-          role="timer"
-          aria-live="off"
-        >
-          {expired ? (
-            <span className="text-sm font-medium text-rose-800">{ERROR_MESSAGES.HOLD_EXPIRED}</span>
-          ) : (
-            <span className="text-sm">
-              Seats held for{' '}
-              <span className="font-mono text-base font-semibold">
-                {minutes}:{String(seconds).padStart(2, '0')}
-              </span>
-            </span>
-          )}
-          <Link to={`/flights/${flightId}/seats`} className="text-sm font-medium text-sky-700 hover:underline">
-            {expired ? 'Select seats again' : 'Change seats'}
-          </Link>
-        </div>
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div className="space-y-5">
+          {/* Flight */}
+          <Card className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <AirlineLogo flightNumber={f.flightNumber} size="lg" />
+              <div>
+                <div className="text-lg font-bold">
+                  {f.fromAirport.city} <span className="text-slate-400">→</span> {f.toAirport.city}
+                </div>
+                <div className="text-sm text-slate-500">
+                  {airlineOf(f.flightNumber).name} · {f.flightNumber} · {formatDate(f.departureTime, f.fromAirport.timezone)}
+                </div>
+              </div>
+            </div>
+            <div className="text-right text-sm">
+              <div className="font-bold">
+                {formatClock(f.departureTime, f.fromAirport.timezone)} – {formatClock(f.arrivalTime, f.toAirport.timezone)}
+              </div>
+              <div className="text-slate-500">{formatDuration(f.durationMinutes)} · non-stop</div>
+            </div>
+          </Card>
 
-        {outcome !== null && (
-          <Alert kind={outcome.kind}>
-            {outcome.text}{' '}
-            {outcome.reselect === true && (
-              <Link to={`/flights/${flightId}/seats`} className="font-medium underline">
-                Select seats again
-              </Link>
-            )}
-          </Alert>
-        )}
-
-        <Card>
-          <h2 className="mb-4 font-semibold">Passengers</h2>
-          <div className="space-y-5">
-            {heldSeats.map(({ hold }, index) => (
-              <fieldset key={hold.seatId} className="grid gap-3 sm:grid-cols-[80px_1fr_120px] sm:items-start">
-                <legend className="sr-only">Passenger {index + 1}</legend>
-                <div className="pt-7 text-sm font-semibold">Seat {hold.seatNumber}</div>
-                <Field label={`Passenger ${index + 1} full name`} error={formErrors[`${hold.seatId}.fullName`]}>
-                  <Input
-                    value={passengers[hold.seatId]?.fullName ?? ''}
-                    onChange={(e) => updatePassenger(hold.seatId, { fullName: e.target.value })}
-                    disabled={pay.isPending}
-                    autoComplete={index === 0 ? 'name' : 'off'}
-                  />
-                </Field>
-                <Field label="Age" error={formErrors[`${hold.seatId}.age`]}>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={120}
-                    inputMode="numeric"
-                    value={passengers[hold.seatId]?.age ?? ''}
-                    onChange={(e) => updatePassenger(hold.seatId, { age: e.target.value })}
-                    disabled={pay.isPending}
-                  />
-                </Field>
-              </fieldset>
-            ))}
-          </div>
-        </Card>
-
-        <Card>
-          <h2 className="mb-4 font-semibold">Payment method</h2>
-          <div className="flex flex-wrap gap-3">
-            {PAYMENT_METHODS.map((option) => (
-              <label
-                key={option}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-4 py-2 text-sm ${
-                  method === option ? 'border-sky-500 bg-sky-50' : 'border-slate-300'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="method"
-                  value={option}
-                  checked={method === option}
-                  onChange={() => setMethod(option)}
-                  disabled={pay.isPending}
-                />
-                {PAYMENT_LABELS[option]}
-              </label>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-slate-500">Payments are simulated; no real charge is made.</p>
-          {import.meta.env.DEV && (
-            <label className="mt-3 flex items-center gap-2 text-sm text-amber-800">
-              <input type="checkbox" checked={simulateDecline} onChange={(e) => setSimulateDecline(e.target.checked)} />
-              Dev only: simulate payment failure
-            </label>
-          )}
-        </Card>
-      </div>
-
-      <aside className="lg:sticky lg:top-4 lg:self-start">
-        <Card>
-          <h2 className="font-semibold">Fare summary</h2>
-          <ul className="mt-3 divide-y divide-slate-100 text-sm">
-            {heldSeats.map(({ hold, seat }) => (
-              <li key={hold.seatId} className="flex justify-between py-2">
-                <span>
-                  {hold.seatNumber}{' '}
-                  {seat !== undefined && (
-                    <span className="text-slate-500">{seat.cabinClass === 'BUSINESS' ? 'Business' : 'Economy'}</span>
-                  )}
+          {/* Hold timer */}
+          <div
+            className={`overflow-hidden rounded-2xl border ${
+              urgency === 'expired' ? 'border-rose-200 bg-rose-50' : urgency === 'low' ? 'border-amber-200 bg-amber-50' : 'border-brand-200 bg-brand-50'
+            }`}
+            role="timer"
+            aria-live="off"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              {expired ? (
+                <span className="flex items-center gap-2 text-sm font-semibold text-rose-800">
+                  <TimerIcon size={18} /> {ERROR_MESSAGES.HOLD_EXPIRED}
                 </span>
-                <span>{seat === undefined ? '—' : formatMoney(seat.price)}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-lg font-semibold">
-            <span>Total</span>
-            <span>{formatMoney(total)}</span>
+              ) : (
+                <span className="flex items-center gap-2 text-sm">
+                  <TimerIcon size={18} className={urgency === 'low' ? 'text-amber-600' : 'text-brand-600'} />
+                  Your seats are held for{' '}
+                  <span className="font-mono text-lg font-bold">
+                    {minutes}:{String(seconds).padStart(2, '0')}
+                  </span>
+                </span>
+              )}
+              <Link to={`/flights/${flightId}/seats`} className="text-sm font-semibold text-brand-700 hover:underline">
+                {expired ? 'Select seats again' : 'Change seats'}
+              </Link>
+            </div>
+            <div className="h-1 bg-black/5">
+              <div
+                className={`h-full transition-all duration-1000 ${urgency === 'low' ? 'bg-amber-500' : urgency === 'expired' ? 'bg-rose-500' : 'bg-brand-500'}`}
+                style={{ width: `${Math.min(100, (remainingMs / holdTotalMs) * 100)}%` }}
+              />
+            </div>
           </div>
-          <Button type="submit" className="mt-4 w-full" disabled={pay.isPending || expired}>
-            {pay.isPending ? progressLabel : `Pay ${formatMoney(total)}`}
-          </Button>
-        </Card>
-      </aside>
+
+          {outcome !== null && (
+            <Alert kind={outcome.kind}>
+              {outcome.text}{' '}
+              {outcome.reselect === true && (
+                <Link to={`/flights/${flightId}/seats`} className="font-semibold underline">
+                  Select seats again
+                </Link>
+              )}
+            </Alert>
+          )}
+
+          {/* Passengers */}
+          <Card>
+            <h2 className="mb-1 flex items-center gap-2 font-bold">
+              <UsersIcon size={18} className="text-brand-600" /> Traveller details
+            </h2>
+            <p className="mb-4 text-sm text-slate-600">Enter names exactly as on the traveller's government ID.</p>
+            <div className="space-y-4">
+              {heldSeats.map(({ hold, seat }, index) => (
+                <fieldset key={hold.seatId} className="rounded-2xl border border-slate-200 p-4">
+                  <legend className="sr-only">Passenger {index + 1}</legend>
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-sm font-bold">Adult {index + 1}</span>
+                    <span className="flex items-center gap-2 text-xs text-slate-500">
+                      <span
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg text-[10px] font-bold text-white ${
+                          seat?.cabinClass === 'BUSINESS' ? 'bg-amber-500' : 'bg-brand-600'
+                        }`}
+                      >
+                        {hold.seatNumber}
+                      </span>
+                      {seat !== undefined && `${seat.cabinClass === 'BUSINESS' ? 'Business' : 'Economy'} · ${seat.seatType.toLowerCase()}`}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
+                    <Field label="Full name" error={formErrors[`${hold.seatId}.fullName`]}>
+                      <Input
+                        value={passengers[hold.seatId]?.fullName ?? ''}
+                        onChange={(e) => updatePassenger(hold.seatId, { fullName: e.target.value })}
+                        disabled={pay.isPending}
+                        autoComplete={index === 0 ? 'name' : 'off'}
+                        placeholder="e.g. Asha Rao"
+                      />
+                    </Field>
+                    <Field label="Age" error={formErrors[`${hold.seatId}.age`]}>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={120}
+                        inputMode="numeric"
+                        value={passengers[hold.seatId]?.age ?? ''}
+                        onChange={(e) => updatePassenger(hold.seatId, { age: e.target.value })}
+                        disabled={pay.isPending}
+                        placeholder="30"
+                      />
+                    </Field>
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          </Card>
+
+          {/* Payment */}
+          <Card>
+            <h2 className="mb-4 flex items-center gap-2 font-bold">
+              <ShieldIcon size={18} className="text-brand-600" /> Payment method
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {PAYMENT_METHODS.map((option) => (
+                <label
+                  key={option}
+                  className={`flex cursor-pointer flex-col gap-1 rounded-2xl border-2 p-4 transition ${
+                    method === option ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <span className="flex items-center justify-between">
+                    <span className="text-sm font-bold">{PAYMENT_LABELS[option]}</span>
+                    <input
+                      type="radio"
+                      name="method"
+                      value={option}
+                      checked={method === option}
+                      onChange={() => setMethod(option)}
+                      disabled={pay.isPending}
+                      className="accent-brand-600"
+                    />
+                  </span>
+                  <span className="text-xs text-slate-500">{PAYMENT_HINTS[option]}</span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-slate-500">Payments are simulated; no real charge is made. Paying twice by accident is impossible.</p>
+            {import.meta.env.DEV && (
+              <label className="mt-3 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <input type="checkbox" checked={simulateDecline} onChange={(e) => setSimulateDecline(e.target.checked)} />
+                Dev only: simulate payment failure
+              </label>
+            )}
+          </Card>
+        </div>
+
+        {/* Fare summary */}
+        <aside className="lg:sticky lg:top-20 lg:self-start">
+          <Card>
+            <h2 className="font-bold">Fare summary</h2>
+            <ul className="mt-3 space-y-2 text-sm">
+              {heldSeats.map(({ hold, seat }) => (
+                <li key={hold.seatId} className="flex justify-between">
+                  <span className="text-slate-600">
+                    Seat {hold.seatNumber}
+                    {seat !== undefined && <span className="text-slate-400"> · {seat.cabinClass === 'BUSINESS' ? 'Business' : 'Economy'}</span>}
+                  </span>
+                  <span className="font-medium">{seat === undefined ? '—' : formatMoney(seat.price)}</span>
+                </li>
+              ))}
+              <li className="flex justify-between text-slate-600">
+                <span>Seat selection</span>
+                <span className="font-medium text-emerald-600">Included</span>
+              </li>
+            </ul>
+            <div className="mt-4 flex items-end justify-between border-t border-dashed border-slate-300 pt-4">
+              <span className="text-sm text-slate-600">Total ({heldSeats.length} traveller{heldSeats.length === 1 ? '' : 's'})</span>
+              <span className="text-2xl font-extrabold">{formatMoney(total)}</span>
+            </div>
+            <Button type="submit" variant="accent" size="lg" className="mt-4 w-full" disabled={pay.isPending || expired}>
+              {pay.isPending ? progressLabel : `Pay ${formatMoney(total)}`}
+            </Button>
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-slate-500">
+              <ShieldIcon size={14} /> Secure, idempotent checkout
+            </p>
+          </Card>
+        </aside>
+      </div>
     </form>
   );
 }

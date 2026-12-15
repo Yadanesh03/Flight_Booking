@@ -11,6 +11,45 @@ export interface UserDto {
   role: Role;
 }
 
+/** GET /api/auth/me also says how the account can sign in. */
+export interface MeDto extends UserDto {
+  hasPassword: boolean;
+  linkedProviders: Array<'google' | 'github'>;
+  createdAt: string;
+}
+
+/** 202 from POST /api/auth/register and /register/resend: a code was emailed. */
+export interface SignupPendingDto {
+  email: string;
+  /** When the pending sign-up (and the code) expires. */
+  expiresAt: string;
+  /** Earliest time another code can be requested. */
+  resendAvailableAt: string;
+  /** Development only, when no SMTP server is configured: the code itself, so the flow can be tried locally. */
+  devCode?: string;
+}
+
+export interface SessionDto {
+  /** Opaque public id (not the session cookie). */
+  id: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  /** How the session was started: password, signup, google, github. */
+  method: string;
+  userAgent: string | null;
+  ip: string | null;
+}
+
+export interface OAuthProvidersDto {
+  providers: Array<'google' | 'github'>;
+}
+
+/** GET /api/flights/availability: seats still bookable per flight. */
+export interface AvailabilityDto {
+  availability: Record<string, number>;
+}
+
 export interface AirportDto {
   code: string;
   name: string;

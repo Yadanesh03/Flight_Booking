@@ -70,3 +70,12 @@ export const bookingRefSchema = z
   .trim()
   .toUpperCase()
   .regex(/^[A-Z0-9]{6}$/, 'Invalid booking reference.');
+
+/** GET /api/availability?flightIds=1,2,3 (at most 50 distinct ids). */
+export const availabilityQuerySchema = z.object({
+  flightIds: z
+    .string()
+    .max(600)
+    .transform((value) => [...new Set(value.split(',').map((part) => part.trim()).filter((part) => part !== ''))].map(Number))
+    .pipe(z.array(z.number().int().positive()).min(1).max(50))
+});

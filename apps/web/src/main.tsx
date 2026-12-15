@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router/dom';
 import './index.css';
 import { RequireAdmin, RequireAuth } from './auth/guards';
 import { Layout } from './components/Layout';
+import { AccountPage } from './pages/AccountPage';
 import { AdminAircraftPage } from './pages/admin/AdminAircraftPage';
 import { AdminFlightsPage } from './pages/admin/AdminFlightsPage';
 import { BookingPage } from './pages/BookingPage';
@@ -28,6 +29,7 @@ const router = createBrowserRouter([
       { path: '/checkout/:flightId', element: <RequireAuth><CheckoutPage /></RequireAuth> },
       { path: '/bookings', element: <RequireAuth><BookingsPage /></RequireAuth> },
       { path: '/bookings/:bookingRef', element: <RequireAuth><BookingPage /></RequireAuth> },
+      { path: '/account', element: <RequireAuth><AccountPage /></RequireAuth> },
       { path: '/login', element: <LoginPage /> },
       { path: '/register', element: <RegisterPage /> },
       { path: '/admin/aircraft', element: <RequireAdmin><AdminAircraftPage /></RequireAdmin> },

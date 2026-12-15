@@ -6,7 +6,7 @@ import {
   LOGIN_FAILURE_WINDOW_SECONDS,
   LOGIN_LOCK_SECONDS,
   type LoginInput,
-  type RegisterInput,
+  type MeDto,
   type Role,
   type UserDto
 } from '@flight/shared';
@@ -14,7 +14,7 @@ import { db } from '../../platform/db.js';
 import { AppError, isDuplicateKey } from '../../platform/errors.js';
 import { moduleLogger } from '../../platform/logger.js';
 import { coordGuard, coordRedis } from '../../platform/redis.js';
-import { sessionService } from './session.service.js';
+import { sessionService, type SessionMeta } from './session.service.js';
 import type { UserRow } from './schema.js';
 import { usersRepository } from './users.repository.js';
 
@@ -30,7 +30,7 @@ const logId = (value: string): string => sha256(value).slice(0, 12);
  */
 const dummyHash: Promise<string> = bcrypt.hash(randomBytes(16).toString('hex'), BCRYPT_COST);
 
-function toUserDto(row: UserRow): UserDto {
+export function toUserDto(row: UserRow): UserDto {
   return { id: row.id, name: row.name, email: row.email, role: row.role };
 }
 
@@ -45,7 +45,9 @@ export interface AuthResult {
 export interface CreateUserInput {
   name: string;
   email: string;
-  password: string;
+  /** Plain password (hashed here), or `passwordHash` when it was already hashed (sign-up flow). */
+  password?: string;
+  passwordHash?: string | null;
   role?: Role;
 }
 
@@ -55,7 +57,7 @@ export const authService = {
    * `register` and by the seed script (the only place that creates ADMIN users).
    */
   async createUser(input: CreateUserInput): Promise<UserDto> {
-    const passwordHash = await bcrypt.hash(input.password, BCRYPT_COST);
+    const passwordHash = input.password !== undefined ? await bcrypt.hash(input.password, BCRYPT_COST) : (input.passwordHash ?? null);
     try {
       const id = await usersRepository.insert(db, {
         name: input.name,
@@ -78,21 +80,14 @@ export const authService = {
     return row === undefined ? undefined : toUserDto(row);
   },
 
-  /** POST /api/auth/register (Section 11.1). */
-  async register(input: RegisterInput): Promise<AuthResult> {
-    const user = await this.createUser({ name: input.name, email: input.email, password: input.password });
-    const sid = await sessionService.create(user.id, user.role);
-    log.info({ event: 'AUTH_REGISTER', userId: user.id }, 'AUTH_REGISTER');
-    return { user, sid };
-  },
-
   /**
    * POST /api/auth/login (Section 11.2).
    * @param existingSid the request's current session cookie, if any (deleted: a fresh id is always
    *   issued on login, which is the session-fixation defence).
    * @param clientIp only used (hashed) for logging.
    */
-  async login(input: LoginInput, existingSid: string | undefined, clientIp: string): Promise<AuthResult> {
+  async login(input: LoginInput, existingSid: string | undefined, meta: SessionMeta = {}): Promise<AuthResult> {
+    const clientIp = meta.ip ?? 'unknown';
     const { email, password } = input;
 
     // 2. Locked accounts are refused before any password work.
@@ -101,11 +96,12 @@ export const authService = {
       throw new AppError('ACCOUNT_TEMPORARILY_LOCKED', { retryAfterSeconds: Math.ceil(lockTtlMs / 1000) });
     }
 
-    // 3. Always run bcrypt.compare, against a dummy hash when the user does not exist.
+    // 3. Always run bcrypt.compare, against a dummy hash when the user does not exist (or only ever
+    //    signed in with an OAuth provider and so has no password).
     const row = await usersRepository.findByEmail(db, email);
     const matches = await bcrypt.compare(password, row?.passwordHash ?? (await dummyHash));
 
-    if (row === undefined || !matches) {
+    if (row === undefined || row.passwordHash === null || !matches) {
       await this.recordFailure(email, clientIp);
       // Same message whether or not the email exists.
       throw new AppError('INVALID_CREDENTIALS');
@@ -114,7 +110,7 @@ export const authService = {
     // 5. Success: clear the failure counter, drop any old session, issue a new one.
     await coordGuard(() => coordRedis.del(failKey(email)));
     if (existingSid !== undefined) await sessionService.delete(existingSid);
-    const sid = await sessionService.create(row.id, row.role);
+    const sid = await sessionService.create(row.id, row.role, { ...meta, method: 'password' });
     log.info({ event: 'AUTH_LOGIN_SUCCESS', userId: row.id }, 'AUTH_LOGIN_SUCCESS');
     return { user: toUserDto(row), sid };
   },
@@ -139,7 +135,7 @@ export const authService = {
 
   /** POST /api/auth/logout (Section 11.3). */
   async logout(sid: string | undefined, userId: number): Promise<void> {
-    if (sid !== undefined) await sessionService.delete(sid);
+    if (sid !== undefined) await sessionService.delete(sid, userId);
     log.info({ event: 'AUTH_LOGOUT', userId }, 'AUTH_LOGOUT');
   },
 
@@ -147,12 +143,17 @@ export const authService = {
    * GET /api/auth/me (Section 11.3). If the user no longer exists the session is deleted and the
    * caller gets 401.
    */
-  async me(userId: number, sid: string | undefined): Promise<UserDto> {
+  async me(userId: number, sid: string | undefined): Promise<MeDto> {
     const row = await usersRepository.findById(db, userId);
     if (row === undefined) {
-      if (sid !== undefined) await sessionService.delete(sid);
+      if (sid !== undefined) await sessionService.delete(sid, userId);
       throw new AppError('UNAUTHENTICATED');
     }
-    return toUserDto(row);
+    return {
+      ...toUserDto(row),
+      hasPassword: row.passwordHash !== null,
+      linkedProviders: await usersRepository.listOAuthProviders(db, userId),
+      createdAt: row.createdAt.toISOString()
+    };
   }
 };

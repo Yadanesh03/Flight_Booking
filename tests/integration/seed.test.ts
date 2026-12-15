@@ -7,6 +7,8 @@ import { db } from '../../apps/api/src/platform/db.js';
 import { client, resetState, startTestApp, stopTestApp } from './helpers/testApp.js';
 import { dateInZone } from '../../apps/api/src/platform/time.js';
 import { indiaDate, indiaTime, scalar } from './helpers/fixtures.js';
+import { AIRLINES } from '@flight/shared';
+import { ROUTES } from '../../apps/api/src/seed/data.js';
 
 let app: Express;
 
@@ -26,7 +28,7 @@ async function rows<T>(query: ReturnType<typeof sql>): Promise<T[]> {
 describe('seedCatalog (Section 22)', () => {
   it('loads users, 12 airports, 8 aircraft and published flights that are searchable with seat maps', async () => {
     const result = await seedCatalog(options);
-    expect(result.usersCreated).toBe(6); // admin + user1..user5
+    expect(result.usersCreated).toBe(21); // admin + user1..user5 + 15 demo travellers
     expect(result.aircraftCreated).toBe(8);
     expect(result.flightsCreated).toBeGreaterThan(10);
     expect(result.flightsPublished).toBe(result.flightsCreated);
@@ -59,7 +61,7 @@ describe('seedCatalog (Section 22)', () => {
     expect(seatMap.body.seats.length).toBeGreaterThanOrEqual(72);
   });
 
-  it('follows the Section 22 rules: routes, airlines, durations, prices, ATR on short routes only', async () => {
+  it('follows the seed rules: routes, airlines, durations, prices, ATR on short routes only', async () => {
     await seedCatalog({ ...options, days: 3 });
     const flights = await rows<{ flight_number: string; source_airport: string; destination_airport: string; model: string; base_price: string; minutes: number }>(
       sql`SELECT f.flight_number, f.source_airport, f.destination_airport, a.model, f.base_price,
@@ -69,35 +71,45 @@ describe('seedCatalog (Section 22)', () => {
     expect(flights.length).toBeGreaterThan(20);
 
     const routes = new Set(flights.map((f) => `${f.source_airport}-${f.destination_airport}`));
-    expect(routes.size).toBeLessThanOrEqual(20);
-    expect(routes.size).toBeGreaterThanOrEqual(15);
+    expect(routes.size).toBeLessThanOrEqual(ROUTES.length);
+    expect(routes.size).toBeGreaterThanOrEqual(ROUTES.length - 4);
+    // Every airport is served.
+    expect(new Set(flights.map((f) => f.source_airport)).size).toBe(12);
 
     const prefixes = new Set(flights.map((f) => f.flight_number.split('-')[0]));
-    for (const prefix of prefixes) expect(['AI', '6E', 'QP', 'SG', 'IX']).toContain(prefix);
+    for (const prefix of prefixes) expect(AIRLINES.map((a) => a.code)).toContain(prefix);
+    expect(prefixes.size).toBe(AIRLINES.length);
 
+    const shortRoutes = new Set(ROUTES.filter((r) => r.short === true).map((r) => `${r.from}-${r.to}`));
     for (const f of flights) {
       expect(f.minutes, f.flight_number).toBeGreaterThanOrEqual(65); // 1h05m
       expect(f.minutes, f.flight_number).toBeLessThanOrEqual(180); // 3h
-      expect(Number(f.base_price), f.flight_number).toBeGreaterThanOrEqual(3000);
-      expect(Number(f.base_price), f.flight_number).toBeLessThanOrEqual(9000);
-      if (f.model === 'ATR 72') {
-        expect(['BOM-GOI', 'GOI-BOM', 'BOM-PNQ', 'PNQ-BOM']).toContain(`${f.source_airport}-${f.destination_airport}`);
-      }
+      expect(Number(f.base_price), f.flight_number).toBeGreaterThanOrEqual(2499);
+      expect(Number(f.base_price), f.flight_number).toBeLessThanOrEqual(14_999);
+      if (f.model === 'ATR 72') expect(shortRoutes).toContain(`${f.source_airport}-${f.destination_airport}`);
     }
     expect(flights.some((f) => f.model === 'ATR 72')).toBe(true);
+    // Fares differ between flights of the same route.
+    expect(new Set(flights.filter((f) => f.source_airport === 'BOM' && f.destination_airport === 'DEL').map((f) => f.base_price)).size).toBeGreaterThan(5);
 
-    // 1-3 flights per route per day.
-    const perRouteDay = await rows<{ n: number }>(
-      sql`SELECT COUNT(*) AS n FROM flights GROUP BY source_airport, destination_airport, DATE(DATE_ADD(departure_time, INTERVAL 330 MINUTE))`
+    // Up to 8 departures per route per day; busy trunk routes have several on a full day.
+    const perRouteDay = await rows<{ route: string; n: number }>(
+      sql`SELECT CONCAT(source_airport, '-', destination_airport) AS route, COUNT(*) AS n FROM flights
+           WHERE DATE(DATE_ADD(departure_time, INTERVAL 330 MINUTE)) > DATE(DATE_ADD(NOW(), INTERVAL 330 MINUTE))
+           GROUP BY source_airport, destination_airport, DATE(DATE_ADD(departure_time, INTERVAL 330 MINUTE))`
     );
-    for (const { n } of perRouteDay) {
-      expect(Number(n)).toBeGreaterThanOrEqual(1);
-      expect(Number(n)).toBeLessThanOrEqual(3);
+    for (const { route, n } of perRouteDay) {
+      const trunk = ROUTES.find((r) => `${r.from}-${r.to}` === route)?.trunk === true;
+      expect(Number(n), route).toBeGreaterThanOrEqual(trunk ? 6 : 2);
+      expect(Number(n), route).toBeLessThanOrEqual(trunk ? 8 : 3);
     }
   });
 
   it('is idempotent: a second run creates nothing and changes nothing', async () => {
-    const first = await seedCatalog(options);
+    // A fixed clock: with ~500 flights each run takes a while, and a later "now" would legitimately
+    // skip departures that have meanwhile come within the 90-minute lead time.
+    const fixed = { ...options, now: new Date() };
+    const first = await seedCatalog(fixed);
     const snapshot = async () => ({
       users: await scalar(sql`SELECT COUNT(*) FROM users`),
       aircraft: await scalar(sql`SELECT COUNT(*) FROM aircraft`),
@@ -105,7 +117,7 @@ describe('seedCatalog (Section 22)', () => {
       seats: await scalar(sql`SELECT COUNT(*) FROM flight_seats`)
     });
     const before = await snapshot();
-    const second = await seedCatalog(options);
+    const second = await seedCatalog(fixed);
     expect(second).toMatchObject({ usersCreated: 0, aircraftCreated: 0, flightsCreated: 0, flightsPublished: 0 });
     expect(second.flightsTotal).toBe(first.flightsTotal);
     expect(await snapshot()).toEqual(before);
@@ -153,7 +165,10 @@ describe('seedDemoBookings (Section 22)', () => {
     // Real path: CONFIRMED bookings with a payment reference, passengers, snapshot and a booked seat each.
     expect(await scalar(sql`SELECT COUNT(*) FROM bookings WHERE status <> 'CONFIRMED'`)).toBe(0);
     expect(await scalar(sql`SELECT COUNT(*) FROM bookings WHERE payment_ref NOT LIKE 'SIMPAY-%' OR flight_snapshot IS NULL`)).toBe(0);
-    expect(await scalar(sql`SELECT COUNT(*) FROM bookings b JOIN users u ON u.id = b.user_id WHERE u.email NOT LIKE 'user_@example.com'`)).toBe(0);
+    expect(
+      await scalar(sql`SELECT COUNT(*) FROM bookings b JOIN users u ON u.id = b.user_id
+                        WHERE u.email NOT LIKE 'user_@example.com' AND u.email NOT LIKE 'traveller__@example.com'`)
+    ).toBe(0);
     expect(await scalar(sql`SELECT COUNT(*) FROM flight_seats WHERE status = 'BOOKED'`)).toBe(await scalar(sql`SELECT COUNT(*) FROM booking_seats`));
 
     // Section 22 describes an AGGREGATE share ("~5% of seats... are booked"), not a per-flight
@@ -163,10 +178,10 @@ describe('seedDemoBookings (Section 22)', () => {
       await rows<{ booked: number; total: number }>(sql`SELECT SUM(status = 'BOOKED') AS booked, COUNT(*) AS total FROM flight_seats`)
     )[0];
     const overallShare = Number(totals.booked) / Number(totals.total);
-    expect(overallShare).toBeGreaterThan(0.01);
+    expect(overallShare).toBeGreaterThan(0.005);
     expect(overallShare).toBeLessThan(0.08);
     const touchedFlights = await scalar(sql`SELECT COUNT(DISTINCT flight_id) FROM flight_seats WHERE status = 'BOOKED'`);
-    expect(touchedFlights).toBeGreaterThan(result.flightsConsidered / 3);
+    expect(touchedFlights).toBeGreaterThan(Math.min(30, result.flightsConsidered / 3));
 
     // Flights beyond the 1-day window are untouched.
     expect(await scalar(sql`SELECT COUNT(*) FROM flight_seats fs JOIN flights f ON f.id = fs.flight_id

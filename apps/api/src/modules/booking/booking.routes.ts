@@ -7,6 +7,7 @@ import { bookingController } from './booking.controller.js';
 export function bookingRouter(): Router {
   const router = Router();
   const session = requireAuth('session');
+  router.get('/api/availability', requireAuth('public'), rateLimit('read'), bookingController.availability);
   router.get('/api/flights/:flightId/seats', requireAuth('optional'), rateLimit('read'), bookingController.getSeatMap);
   router.put('/api/flights/:flightId/holds', session, rateLimit('holds'), bookingController.putHolds);
   router.delete('/api/flights/:flightId/holds', session, rateLimit('holds'), bookingController.deleteHolds);

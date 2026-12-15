@@ -4,7 +4,21 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../apps/api/src/platform/db.js';
 import { clearTestHooks, setTestHook } from '../../apps/api/src/platform/testSupport.js';
 import { client, resetState, startTestApp, stopTestApp, type TestClient } from './helpers/testApp.js';
-import { createAircraft, createFlight, forceStatus, indiaDate, indiaTime, loginAdmin, loginAs, scalar, seedAirports } from './helpers/fixtures.js';
+import {
+  book,
+  bookingBody,
+  createAircraft,
+  createFlight,
+  forceStatus,
+  indiaDate,
+  indiaTime,
+  loginAdmin,
+  loginAs,
+  newUser,
+  publishedFlight,
+  scalar,
+  seedAirports
+} from './helpers/fixtures.js';
 
 let app: Express;
 let admin: TestClient;
@@ -262,5 +276,23 @@ describe('database schema conforms to the spec DDL (Section 8)', () => {
     expect(duplicate).not.toBeNull();
     // drizzle wraps the driver error: the MySQL message is on `cause`.
     expect(String((duplicate as { cause?: { message?: string } }).cause?.message)).toMatch(/Duplicate entry.*uq_booked_seat/);
+  });
+});
+
+describe('GET /api/availability (seats left on search results)', () => {
+  it('counts unbooked seats per flight, and validates the id list', async () => {
+    const first = await publishedFlight(admin);
+    const second = await publishedFlight(admin, { rows: 3, businessRows: 0 });
+    const { http } = await newUser(app);
+    const booked = await book(http, bookingBody(first.flightId, [{ seatId: first.seat('2A').seatId }, { seatId: first.seat('2B').seatId }]));
+    expect(booked.status).toBe(201);
+
+    const res = await client(app).get(`/api/availability?flightIds=${first.flightId},${second.flightId},999999`);
+    expect(res.status).toBe(200);
+    expect(res.body.availability).toEqual({ [first.flightId]: 34, [second.flightId]: 18, 999999: 0 });
+
+    for (const bad of ['', 'abc', '0', Array.from({ length: 51 }, (_, i) => i + 1).join(',')]) {
+      expect((await client(app).get(`/api/availability?flightIds=${bad}`)).status, bad).toBe(400);
+    }
   });
 });
